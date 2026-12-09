@@ -27,6 +27,7 @@ function onOpen() {
   SpreadsheetApp.getUi().createMenu('🛒 רשימת קניות')
     .addItem('הגדרה ראשונית', 'setup')
     .addItem('קישור לשיתוף', 'showShareLink')
+    .addItem('עדכון מחלקות למבנה החדש', 'updateDepartments')
     .addSeparator()
     .addItem('טען מחדש את מילון המוצרים (דורס שינויים ב-Catalog)', 'reloadCatalog')
     .addToUi();
@@ -57,6 +58,54 @@ function setup() {
       'נוצרו הגיליונות ומילון של ' + CATALOG_SEED.length + ' מוצרים.\nהשלב הבא: פריסה (Deploy) כ-Web app — לפי המדריך.',
       SpreadsheetApp.getUi().ButtonSet.OK);
   } catch (e) { Logger.log('setup done'); }
+}
+
+/**
+ * Moves an existing sheet to the current department layout (13 departments, Dec 2026).
+ * Rewrites Categories + Catalog from Catalog.gs and re-files every row in List, History and Learned.
+ * Safe to run more than once.
+ */
+var OLD_DEPARTMENTS = {
+  cheese: 'dairy', diary: 'dairy', deli: 'salads', fish: 'meat', dry: 'cooking', canned: 'cooking',
+  baking: 'cooking', oils: 'cooking', coffee: 'breakfast', alcohol: 'drinks', disposable: 'cleaning',
+  hygiene: 'pharm', health: 'pharm', baby: 'pharm', pets: 'other'
+};
+function updateDepartments() {
+  var ss = SpreadsheetApp.getActive();
+  var valid = {};
+  CATEGORIES_SEED.forEach(function (c) { valid[c[0]] = true; });
+  var byTerm = {};
+  CATALOG_SEED.forEach(function (r) { byTerm[String(r[0]).trim()] = r[1]; });
+
+  var cats = ss.getSheetByName(SHEET.categories);
+  if (cats.getLastRow() > 1) cats.getRange(2, 1, cats.getLastRow() - 1, 4).clearContent();
+  cats.getRange(2, 1, CATEGORIES_SEED.length, 4).setValues(CATEGORIES_SEED);
+  var catalog = ss.getSheetByName(SHEET.catalog);
+  if (catalog.getLastRow() > 1) catalog.getRange(2, 1, catalog.getLastRow() - 1, 2).clearContent();
+  writeCatalog_(catalog);
+
+  // [sheet, column of the name, column of the department] (1-based)
+  var moved = 0;
+  [[SHEET.list, 2, 5], [SHEET.history, 2, 5], [SHEET.learned, 1, 2]].forEach(function (t) {
+    var sh = ss.getSheetByName(t[0]);
+    if (!sh || sh.getLastRow() < 2) return;
+    var range = sh.getRange(2, 1, sh.getLastRow() - 1, t[2]);
+    var rows = range.getValues();
+    rows.forEach(function (r) {
+      var old = String(r[t[2] - 1]).trim();
+      if (!old || valid[old]) return;               // already a current department
+      var known = byTerm[String(r[t[1] - 1]).trim()];
+      r[t[2] - 1] = known || OLD_DEPARTMENTS[old] || 'other';
+      moved++;
+    });
+    range.setValues(rows);
+  });
+  bump_();
+  try {
+    SpreadsheetApp.getUi().alert('✅ המחלקות עודכנו',
+      CATEGORIES_SEED.length + ' מחלקות, ' + CATALOG_SEED.length + ' מוצרים במילון, ' + moved + ' שורות הועברו למחלקה החדשה.\nבאפליקציה: ⋮ ← רענון.',
+      SpreadsheetApp.getUi().ButtonSet.OK);
+  } catch (e) { Logger.log('updated, moved ' + moved); }
 }
 
 function reloadCatalog() {

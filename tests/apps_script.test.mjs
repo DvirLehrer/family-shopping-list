@@ -79,5 +79,20 @@ ok('learn upserts, remove skips history', sheets.get('Learned').rows.length === 
 post({ key, action: 'ops', ops: [{ op: 'check', id: 'a', by: 'א' }] });
 r = post({ key, action: 'init' });
 ok('frequent from history', r.frequent.length === 1 && r.frequent[0][0] === 'חלב' && r.learned[0][1] === 'snacks', JSON.stringify(r.frequent));
+// ── migration from the old 24-department layout ──
+const L = sheets.get('List'), C = sheets.get('Categories'), Lr = sheets.get('Learned');
+C.rows = [['id', 'name', 'order', 'icon'], ['dairy', 'מוצרי חלב וביצים', 3, ''], ['dairy', 'גבינות', 4, ''], ['fish', 'דגים', 7, ''], ['deli', 'מעדנייה', 5, '']];
+L.rows = [L.rows[0],
+  ['x1', 'נקניקיות', '', '', 'deli', '', ''], ['x2', 'חומוס', '', '', 'deli', '', ''], ['x3', 'סלמון', '', '', 'fish', '', ''],
+  ['x4', 'קישקע', '', '', 'meat', '', ''], ['x5', 'משהו שלא במילון', '', '', 'canned', '', ''], ['x6', 'קוטג\'', '', '', 'diary', '', '']];
+Lr.rows = [Lr.rows[0], ['שימורי שעועית ברוטב עגבניות', 'canned', '', ''], ['קישקע', 'meat', '', '']];
+ctx.updateDepartments();
+ctx.updateDepartments(); // twice is harmless
+const cat = id => L.rows.find(r => r[0] === id)[4];
+ok('departments replaced', C.rows.filter(r => r[0] && r[0] !== 'id').length === ctx.CATEGORIES_SEED.length && !C.rows.some(r => r[0] === 'fish'));
+ok('deli meat → meat, salad → salads', cat('x1') === 'meat' && cat('x2') === 'salads', cat('x1') + ' ' + cat('x2'));
+ok('fish → meat, unchanged stays, unknown canned → cooking, diary → dairy', cat('x3') === 'meat' && cat('x4') === 'meat' && cat('x5') === 'cooking' && cat('x6') === 'dairy');
+ok('learned re-filed', Lr.rows[1][1] === 'cooking' && Lr.rows[2][1] === 'meat');
+ok('catalog rewritten', sheets.get('Catalog').rows.filter(r => r[0]).length === ctx.CATALOG_SEED.length + 1);
 console.log(fail ? `\n${fail} FAILED` : '\nall passed');
 process.exit(fail ? 1 : 0);

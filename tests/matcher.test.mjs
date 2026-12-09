@@ -18,17 +18,17 @@ for (const [q, want] of [
   ['מלפפונים', 'produce'], ['מלפפון', 'produce'], ['ביצים', 'dairy'], ['ביצה', 'dairy'],
   ['יוגורט', 'dairy'], ['יגורט', 'dairy'], ['קוטג', 'dairy'], ["קוטג'", 'dairy'], ['קוטג׳ 5%', 'dairy'],
   ['חלב', 'dairy'], ['חלב 3%', 'dairy'], ['חלב סויה', 'dairy'], ['מיץ תפוזים', 'drinks'],
-  ['רסק עגבניות', 'canned'], ['תפוחי אדמה', 'produce'], ['שקיות זבל', 'disposable'],
-  ['נייר טואלט', 'cleaning'], ['שמפו', 'hygiene'], ['אקמול', 'health'], ['במבה', 'snacks'],
-  ['פיתות', 'bakery'], ['לחמניות', 'bakery'], ['חזה עוף', 'meat'], ['סלמון', 'fish'],
+  ['רסק עגבניות', 'cooking'], ['תפוחי אדמה', 'produce'], ['שקיות זבל', 'cleaning'],
+  ['נייר טואלט', 'cleaning'], ['שמפו', 'pharm'], ['אקמול', 'pharm'], ['במבה', 'snacks'],
+  ['פיתות', 'bakery'], ['לחמניות', 'bakery'], ['חזה עוף', 'meat'], ['סלמון', 'meat'],
   ['גבינה צהובה 28% פרוסה', 'dairy'], ['חלב בקרטון גדול', 'dairy'], ['תנובה קוטג', 'dairy'],
-  ['העגבניות', 'produce'], ['טונה', 'canned'], ['שמרים', 'baking'], ['שימורים', 'canned'],
+  ['העגבניות', 'produce'], ['טונה', 'cooking'], ['שמרים', 'cooking'], ['שימורים', 'cooking'],
 ]) eq(q, cat(q), want);
 
 console.log('— typos (fuzzy)');
 for (const [q, want] of [
-  ['עגבנה', 'produce'], ['אגבניה', 'produce'], ['מלפםון', 'produce'], ['שמפוו', 'hygiene'],
-  ['קורנפלקש', 'breakfast'], ['אבוקאדו', 'produce'], ['מיונייז', 'oils'], ['טחינא', 'oils'], ['נייר טואלתט', 'cleaning'],
+  ['עגבנה', 'produce'], ['אגבניה', 'produce'], ['מלפםון', 'produce'], ['שמפוו', 'pharm'],
+  ['קורנפלקש', 'breakfast'], ['אבוקאדו', 'produce'], ['מיונייז', 'cooking'], ['טחינא', 'cooking'], ['נייר טואלתט', 'cleaning'],
 ]) eq(q, cat(q), want);
 
 console.log('— English keyboard');
