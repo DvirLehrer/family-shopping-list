@@ -139,3 +139,13 @@ h1 { margin: 0; font-size: 21px; font-weight: 700; }
 .btn.ghost { background: var(--bg); }
 .btn.danger { background: none; color: var(--danger); border: 1px solid var(--line); }
 .sheet p { line-height: 1.5; }
+
+/* computer screens: keep the list a comfortable width, centred */
+@media (min-width: 700px) {
+  .list, .banner, .empty { width: 100%; max-width: 640px; margin-inline: auto; }
+  .top { padding-inline: max(16px, calc((100% - 640px) / 2)); }
+  .composer { padding-inline: max(12px, calc((100% - 640px) / 2)); }
+  .toast { inset-inline: max(12px, calc((100% - 616px) / 2)); }
+  .sheet { max-width: 640px; margin-inline: auto; border-radius: 20px 20px 0 0; }
+  .item-main:hover, .sug:hover { background: var(--brand-soft); }
+}
