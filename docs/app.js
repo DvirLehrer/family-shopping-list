@@ -1,6 +1,6 @@
 import { createMatcher, normalize, parseQuantity } from './matcher.js';
 
-const APP_VERSION = 9;
+const APP_VERSION = 10;
 
 // ───────────────────────── config & storage ─────────────────────────
 const LS = {
@@ -474,11 +474,11 @@ function openEdit(item) {
 function openSettings() {
   const canShare = !DEMO && KEY;
   openSheet(`<h2>הגדרות</h2>
+    <div class="actions"><button type="button" class="btn primary" id="sReload">🔄 רענון (עדכון האפליקציה והמחלקות)</button></div>
     ${canShare ? `<div class="actions"><button type="button" class="btn ghost" id="sShare">📤 שליחת האפליקציה לבן משפחה</button></div>` : ''}
     ${installed() ? '' : `<div class="actions"><button type="button" class="btn ghost" id="sInstall">📲 התקנה כאפליקציה</button></div>`}
     ${viewList().length ? `<div class="actions"><button type="button" class="btn danger" id="sClear">🗑️ מחיקת כל הרשימה</button></div>` : ''}
     <div class="actions"><button type="button" class="btn ghost" id="sPrint">🖨️ הדפסת הרשימה</button></div>
-    <div class="actions"><button type="button" class="btn ghost" id="sReload">🔄 טען מחדש את מילון המוצרים</button></div>
     <p class="muted" style="font-size:14px">במילון: ${catalog.catalog.length.toLocaleString('he')} מוצרים ·
       נלמדו מהמשפחה: ${learned.length} ·
       ${DEMO ? 'מצב הדגמה (לא מחובר לגיליון)' : 'מחובר לגיליון'} · גרסה ${APP_VERSION}</p>`, () => {
@@ -486,7 +486,12 @@ function openSettings() {
     if ($('sInstall')) $('sInstall').onclick = () => { closeSheet(); install(); };
     if ($('sClear')) $('sClear').onclick = confirmClearAll;
     $('sPrint').onclick = () => { closeSheet(); window.print(); };
-    if ($('sReload')) $('sReload').onclick = () => { localStorage.removeItem(LS.catalog); location.reload(); };
+    // fresh code (service worker revalidates), fresh departments + dictionary from the sheet
+    $('sReload').onclick = async () => {
+      localStorage.removeItem(LS.catalog);
+      try { await (await navigator.serviceWorker?.getRegistration())?.update(); } catch {}
+      location.reload();
+    };
   });
 }
 $('menuBtn').addEventListener('click', () => openSettings());
