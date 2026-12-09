@@ -1,6 +1,6 @@
 import { createMatcher, normalize, parseQuantity } from './matcher.js';
 
-const APP_VERSION = 10;
+const APP_VERSION = 11;
 
 // ───────────────────────── config & storage ─────────────────────────
 const LS = {
@@ -43,7 +43,8 @@ const sameName = (a, b) => normalize(a) === normalize(b);
 
 function setCategories(rows) {
   categories = rows.map(r => Array.isArray(r) ? { id: r[0], name: r[1], order: +r[2] || 0, icon: r[3] || '' } : r)
-    .sort((a, b) => a.order - b.order);
+    .sort((a, b) => a.order - b.order)
+    .filter((c, i, all) => c.id && all.findIndex(x => x.id === c.id) === i); // same id twice in the sheet → keep the first
   if (!categories.some(c => c.id === 'other')) categories.push({ id: 'other', name: 'אחר', order: 999, icon: '🛒' });
   catById = new Map(categories.map(c => [c.id, c]));
 }
