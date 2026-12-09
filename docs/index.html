@@ -39,8 +39,18 @@
   <footer class="composer">
     <div id="suggest" class="suggest" hidden></div>
     <form id="addForm" autocomplete="off">
-      <input id="addInput" type="text" enterkeyhint="done" placeholder="מה צריך לקנות?  למשל: 2 חלב" aria-label="מוצר חדש">
-      <button id="addBtn" type="submit" aria-label="הוסף">+</button>
+      <div id="details" class="details" hidden>
+        <input id="addQty" type="text" enterkeyhint="done" placeholder="כמות (2, חצי קילו…)" aria-label="כמות">
+        <input id="addNote" type="text" enterkeyhint="done" placeholder="הערה (בלי לקטוז…)" aria-label="הערה">
+      </div>
+      <div class="add-row">
+        <input id="addInput" type="text" enterkeyhint="done" placeholder="כתבו מוצר ולחצו אנטר" aria-label="מוצר חדש">
+        <button id="addBtn" type="submit">הוסף</button>
+      </div>
+      <div class="add-hint">
+        <span>אנטר מוסיף · אפשר גם "2 חלב"</span>
+        <button id="detailsBtn" type="button" aria-expanded="false">+ כמות / הערה</button>
+      </div>
     </form>
   </footer>
 

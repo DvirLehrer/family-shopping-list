@@ -1,6 +1,6 @@
 import { createMatcher, normalize, parseQuantity } from './matcher.js';
 
-const APP_VERSION = 8;
+const APP_VERSION = 9;
 
 // ───────────────────────── config & storage ─────────────────────────
 const LS = {
@@ -32,7 +32,8 @@ let learned = [];
 let frequent = [];              // [name, count, category]
 let catalog = load(LS.catalog, { version: null, catalog: [] });
 let matcher = createMatcher();
-let collapsed = new Set(load('fsl.collapsed', [])); // departments folded by the user (per device)
+// Departments start folded every time the app opens (shopping goes aisle by aisle); opened ones are kept until reload.
+const expanded = new Set();
 let epoch = 0;                  // bumps whenever a send succeeds (stale poll answers are ignored)
 
 const $ = id => document.getElementById(id);
@@ -203,14 +204,23 @@ function render() {
     groups.get(cat).push(it);
   }
   const ordered = categories.filter(c => groups.has(c.id));
-  $('list').innerHTML = ordered.map(c => {
+  const allOpen = ordered.length > 0 && ordered.every(c => expanded.has(c.id));
+  $('list').innerHTML = (ordered.length > 1
+    ? `<div class="list-tools"><button type="button" data-all="${allOpen ? 'close' : 'open'}">${allOpen ? 'סגור הכל ▴' : 'פתח הכל ▾'}</button></div>` : '')
+    + ordered.map(c => {
     const its = groups.get(c.id).sort((a, b) => String(a.addedAt).localeCompare(String(b.addedAt)));
-    const folded = collapsed.has(c.id);
-    return `<section class="dept${folded ? ' folded' : ''}">
-      <button type="button" class="dept-head" data-toggle="${esc(c.id)}" aria-expanded="${!folded}">
-        <span>${esc(c.icon)}</span><span>${esc(c.name)}</span><span class="n">${its.length}</span><span class="chev">▾</span>
+    const open = expanded.has(c.id);
+    const preview = its.map(i => i.name).join(' · ');
+    return `<section class="dept${open ? ' open' : ''}">
+      <button type="button" class="dept-head" data-toggle="${esc(c.id)}" aria-expanded="${open}">
+        <span class="dept-icon">${esc(c.icon)}</span>
+        <span class="dept-text">
+          <span class="dept-name">${esc(c.name)} <span class="n">${its.length}</span></span>
+          ${open ? '' : `<span class="dept-preview">${esc(preview)}</span>`}
+        </span>
+        <span class="chev" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
       </button>
-      ${folded ? '' : `<div class="dept-items">${its.map(itemHtml).join('')}</div>`}
+      ${open ? `<div class="dept-items">${its.map(itemHtml).join('')}</div>` : ''}
     </section>`;
   }).join('');
   $('empty').hidden = items.length > 0;
@@ -232,11 +242,15 @@ function itemHtml(it) {
 }
 
 $('list').addEventListener('click', e => {
+  const all = e.target.closest('[data-all]');
+  if (all) {
+    if (all.dataset.all === 'open') categories.forEach(c => expanded.add(c.id)); else expanded.clear();
+    return render();
+  }
   const head = e.target.closest('[data-toggle]');
   if (head) {
     const id = head.dataset.toggle;
-    collapsed.has(id) ? collapsed.delete(id) : collapsed.add(id);
-    save('fsl.collapsed', [...collapsed]);
+    expanded.has(id) ? expanded.delete(id) : expanded.add(id);
     return render();
   }
   const btn = e.target.closest('[data-act]');
@@ -250,23 +264,31 @@ $('list').addEventListener('click', e => {
 });
 
 // ───────────────────────── actions ─────────────────────────
-function addItem(text, forced = null) {
+function addItem(text, forced = null, extra = {}) {
   const r = matcher.classify(text);
   const name = (forced?.name || r.name).trim();
-  const qty = r.qty;
+  const qty = (extra.qty || '').trim() || r.qty;
+  const note = (extra.note || '').trim();
   if (!name) return;
   const existing = viewList().find(i => sameName(i.name, name));
   if (existing) {
-    if (qty && qty !== existing.qty) queue({ op: 'update', id: existing.id, fields: { qty } });
+    const fields = {};
+    if (qty && qty !== existing.qty) fields.qty = qty;
+    if (note && note !== existing.note) fields.note = note;
+    if (Object.keys(fields).length) queue({ op: 'update', id: existing.id, fields });
+    expanded.add(catById.has(existing.category) ? existing.category : 'other');
+    render();
     flashItem(existing.id);
     toast(qty ? `"${existing.name}" כבר ברשימה, עודכנה הכמות` : `"${existing.name}" כבר ברשימה`);
     return;
   }
   const category = forced?.category || r.category || 'other';
-  const item = { id: uid(), name, qty, note: '', category, addedBy: '', addedAt: new Date().toISOString() };
-  if (collapsed.delete(category)) save('fsl.collapsed', [...collapsed]); // show where it went
+  const item = { id: uid(), name, qty, note, category, addedBy: '', addedAt: new Date().toISOString() };
+  expanded.add(catById.has(category) ? category : 'other'); // open the department it went into
   queue({ op: 'add', item });
   flashItem(item.id);
+  const c = catById.get(category);
+  if (c && category !== 'other') toast(`✓ נוסף ל${c.name}`);
 }
 
 function checkItem(item, row) {
@@ -319,16 +341,31 @@ function flashItem(id) {
 
 // ───────────────────────── composer + suggestions ─────────────────────────
 const input = $('addInput');
+const detailsOpen = () => !$('details').hidden;
+function setDetails(open) {
+  $('details').hidden = !open;
+  $('detailsBtn').textContent = open ? '− בלי פירוט' : '+ כמות / הערה';
+  $('detailsBtn').setAttribute('aria-expanded', open);
+}
+function updateAddBtn() {
+  $('addBtn').classList.toggle('ready', input.value.trim().length > 0);
+}
 $('addForm').addEventListener('submit', e => {
   e.preventDefault();
   const text = input.value.trim();
-  if (!text) return;
-  addItem(text);
-  input.value = '';
+  if (!text) { input.focus(); return; }
+  addItem(text, null, detailsOpen() ? { qty: $('addQty').value, note: $('addNote').value } : {});
+  input.value = $('addQty').value = $('addNote').value = '';
+  setDetails(false);
+  updateAddBtn();
   showSuggestions();
   input.focus();
 });
-input.addEventListener('input', showSuggestions);
+$('detailsBtn').addEventListener('click', () => {
+  setDetails(!detailsOpen());
+  if (detailsOpen()) (input.value.trim() ? $('addQty') : input).focus();
+});
+input.addEventListener('input', () => { updateAddBtn(); showSuggestions(); });
 input.addEventListener('focus', showSuggestions);
 input.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== input) $('suggest').hidden = true; }, 150));
 
@@ -357,8 +394,11 @@ $('suggest').addEventListener('pointerdown', e => {
   if (!b) return;
   e.preventDefault();
   const { qty } = parseQuantity(input.value);
-  addItem((qty ? qty + ' ' : '') + b.dataset.name, { name: b.dataset.name, category: b.dataset.cat || null });
-  input.value = '';
+  addItem((qty ? qty + ' ' : '') + b.dataset.name, { name: b.dataset.name, category: b.dataset.cat || null },
+    detailsOpen() ? { qty: $('addQty').value, note: $('addNote').value } : {});
+  input.value = $('addQty').value = $('addNote').value = '';
+  setDetails(false);
+  updateAddBtn();
   showSuggestions();
 });
 
@@ -436,6 +476,7 @@ function openSettings() {
   openSheet(`<h2>הגדרות</h2>
     ${canShare ? `<div class="actions"><button type="button" class="btn ghost" id="sShare">📤 שליחת האפליקציה לבן משפחה</button></div>` : ''}
     ${installed() ? '' : `<div class="actions"><button type="button" class="btn ghost" id="sInstall">📲 התקנה כאפליקציה</button></div>`}
+    ${viewList().length ? `<div class="actions"><button type="button" class="btn danger" id="sClear">🗑️ מחיקת כל הרשימה</button></div>` : ''}
     <div class="actions"><button type="button" class="btn ghost" id="sPrint">🖨️ הדפסת הרשימה</button></div>
     <div class="actions"><button type="button" class="btn ghost" id="sReload">🔄 טען מחדש את מילון המוצרים</button></div>
     <p class="muted" style="font-size:14px">במילון: ${catalog.catalog.length.toLocaleString('he')} מוצרים ·
@@ -443,6 +484,7 @@ function openSettings() {
       ${DEMO ? 'מצב הדגמה (לא מחובר לגיליון)' : 'מחובר לגיליון'} · גרסה ${APP_VERSION}</p>`, () => {
     if ($('sShare')) $('sShare').onclick = shareApp;
     if ($('sInstall')) $('sInstall').onclick = () => { closeSheet(); install(); };
+    if ($('sClear')) $('sClear').onclick = confirmClearAll;
     $('sPrint').onclick = () => { closeSheet(); window.print(); };
     if ($('sReload')) $('sReload').onclick = () => { localStorage.removeItem(LS.catalog); location.reload(); };
   });
@@ -457,6 +499,26 @@ async function shareApp() {
     if (navigator.share) await navigator.share(data);
     else { await navigator.clipboard.writeText(url); toast('הקישור הועתק'); }
   } catch { /* user cancelled */ }
+}
+
+// ───────────────────────── clear the whole list ─────────────────────────
+function confirmClearAll() {
+  const n = viewList().length;
+  openSheet(`<h2>למחוק את כל הרשימה?</h2>
+    <p>${n === 1 ? 'פריט אחד יימחק' : `${n} פריטים יימחקו`} מהרשימה אצל כל המשפחה. אפשר לבטל מיד אחרי.</p>
+    <div class="actions">
+      <button type="button" class="btn danger" id="cYes">מחק הכל</button>
+      <button type="button" class="btn ghost" id="cNo">ביטול</button>
+    </div>`, () => {
+    $('cNo').onclick = closeSheet;
+    $('cYes').onclick = () => { closeSheet(); clearAll(); };
+  });
+}
+function clearAll() {
+  const items = viewList();
+  if (!items.length) return;
+  const ops = items.map(item => queue({ op: 'remove', id: item.id }));
+  toast(`הרשימה נמחקה (${items.length})`, 'בטל', () => items.forEach((item, i) => undo(ops[i], { op: 'add', item })), 10000);
 }
 
 // ───────────────────────── print (plain, also on Ctrl/Cmd+P) ─────────────────────────
