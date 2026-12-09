@@ -1,5 +1,5 @@
 // Offline support: the app shell is cached; the network is tried first so updates arrive right away.
-const CACHE = 'fsl-v3';
+const CACHE = 'fsl-v4';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'matcher.js', 'config.js', 'seed.json', 'manifest.webmanifest', 'icons/icon-192.png'];
 
 self.addEventListener('install', e => {
