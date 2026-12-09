@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <title>רשימת קניות</title>
+  <meta name="theme-color" content="#1f7a4d">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+  <script src="config.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="title">
+      <h1>רשימת קניות</h1>
+      <span id="count" class="count"></span>
+    </div>
+    <button id="sync" class="sync" type="button" aria-label="מצב סנכרון"><span class="dot"></span><span id="syncText"></span></button>
+    <button id="menuBtn" class="icon-btn" type="button" aria-label="הגדרות">⋮</button>
+  </header>
+
+  <div id="demo" class="banner" hidden>מצב הדגמה: הרשימה נשמרת רק בטלפון הזה, עד שמחברים את הגיליון.</div>
+
+  <main id="list" class="list" aria-live="polite"></main>
+
+  <section id="empty" class="empty" hidden>
+    <div class="empty-icon">🧺</div>
+    <p>הרשימה ריקה</p>
+    <p class="muted">כתבו למטה מה צריך לקנות</p>
+  </section>
+
+  <footer class="composer">
+    <div id="suggest" class="suggest" hidden></div>
+    <form id="addForm" autocomplete="off">
+      <input id="addInput" type="text" enterkeyhint="done" placeholder="מה צריך לקנות?  למשל: 2 חלב" aria-label="מוצר חדש">
+      <button id="addBtn" type="submit" aria-label="הוסף">+</button>
+    </form>
+  </footer>
+
+  <div id="toast" class="toast" hidden><span id="toastText"></span><button id="toastAction" type="button"></button></div>
+
+  <!-- bottom sheet: edit item / choose department / settings -->
+  <div id="sheetBackdrop" class="backdrop" hidden></div>
+  <section id="sheet" class="sheet" hidden role="dialog" aria-modal="true">
+    <div class="handle"></div>
+    <div id="sheetBody"></div>
+  </section>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

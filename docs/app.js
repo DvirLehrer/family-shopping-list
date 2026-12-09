@@ -1,0 +1,504 @@
+import { createMatcher, normalize, parseQuantity } from './matcher.js';
+
+// ───────────────────────── config & storage ─────────────────────────
+const LS = {
+  key: 'fsl.key', api: 'fsl.api', user: 'fsl.user', catalog: 'fsl.catalog',
+  state: 'fsl.state', outbox: 'fsl.outbox', demo: 'fsl.demo'
+};
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+
+// The share link looks like  https://…/#k=SECRET  (optionally &u=API_URL). Store it and clean the address bar.
+(() => {
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get('k')) localStorage.setItem(LS.key, JSON.stringify(h.get('k')));
+  if (h.get('u')) localStorage.setItem(LS.api, JSON.stringify(h.get('u')));
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+})();
+const API = load(LS.api, '') || (window.APP_CONFIG || {}).API_URL || '';
+const KEY = load(LS.key, '');
+const DEMO = !API;
+
+// ───────────────────────── state ─────────────────────────
+let categories = [];            // [{id, name, order, icon}]
+let catById = new Map();
+let serverList = [];            // items as the sheet has them
+let rev = null;
+let outbox = load(LS.outbox, []); // changes not yet confirmed by the sheet
+const inflight = new Set();     // opIds currently being sent
+let learned = [];
+let frequent = [];              // [name, count, category]
+let catalog = load(LS.catalog, { version: null, catalog: [] });
+let matcher = createMatcher();
+let user = load(LS.user, '');
+let epoch = 0;                  // bumps whenever a send succeeds (stale poll answers are ignored)
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const sameName = (a, b) => normalize(a) === normalize(b);
+
+function setCategories(rows) {
+  categories = rows.map(r => Array.isArray(r) ? { id: r[0], name: r[1], order: +r[2] || 0, icon: r[3] || '' } : r)
+    .sort((a, b) => a.order - b.order);
+  if (!categories.some(c => c.id === 'other')) categories.push({ id: 'other', name: 'אחר', order: 999, icon: '🛒' });
+  catById = new Map(categories.map(c => [c.id, c]));
+}
+
+function rebuildMatcher() {
+  matcher = createMatcher({
+    catalog: catalog.catalog,
+    learned,
+    history: frequent.map(([name, count]) => [name, count])
+  });
+}
+
+function saveState() {
+  save(LS.state, { categories, learned, frequent, list: serverList, rev });
+}
+function saveOutbox() { save(LS.outbox, outbox); }
+
+// ───────────────────────── backend ─────────────────────────
+const backend = DEMO ? demoBackend() : {
+  async call(action, payload = {}) {
+    // text/plain body = "simple" request, so no CORS preflight (Apps Script can't answer one)
+    const res = await fetch(API, { method: 'POST', body: JSON.stringify({ key: KEY, action, ...payload }) });
+    const json = await res.json();
+    if (!json.ok) throw Object.assign(new Error(json.error || 'error'), { server: true });
+    return json;
+  }
+};
+
+/** Same behaviour as the Apps Script, kept in this phone only. Used until the sheet is connected. */
+function demoBackend() {
+  const get = () => load(LS.demo, { list: [], history: [], learned: [], rev: '1' });
+  let seed;
+  return {
+    async call(action, p = {}) {
+      const s = get();
+      if (action === 'init') {
+        seed = seed || await fetch('seed.json').then(r => r.json());
+        const version = 'seed-' + seed.catalog.length;
+        const counts = {};
+        for (const h of s.history) (counts[h.name] ||= [h.name, 0, h.category])[1]++;
+        return {
+          ok: true, categories: seed.categories, learned: s.learned, catalogVersion: version,
+          catalog: p.catalogVersion === version ? undefined : seed.catalog,
+          frequent: Object.values(counts).sort((a, b) => b[1] - a[1]).slice(0, 60),
+          list: s.list, rev: s.rev
+        };
+      }
+      if (action === 'list') return p.rev === s.rev ? { ok: true, unchanged: true, rev: s.rev } : { ok: true, list: s.list, rev: s.rev };
+      if (action === 'ops') {
+        for (const o of p.ops) {
+          const i = s.list.findIndex(x => x.id === (o.id || o.item?.id));
+          if (o.op === 'add' && i < 0) s.list.push(o.item);
+          if (o.op === 'update' && i >= 0) Object.assign(s.list[i], o.fields);
+          if (o.op === 'check' && i >= 0) s.history.push({ ...s.list.splice(i, 1)[0], boughtBy: o.by, boughtAt: new Date().toISOString() });
+          if (o.op === 'remove' && i >= 0) s.list.splice(i, 1);
+          if (o.op === 'restore' && i < 0) {
+            const h = s.history.map(x => x.id).lastIndexOf(o.id);
+            if (h >= 0) { const { boughtBy, boughtAt, ...item } = s.history.splice(h, 1)[0]; s.list.push(item); }
+          }
+          if (o.op === 'learn') { s.learned = s.learned.filter(([t]) => t !== o.term); s.learned.push([o.term, o.category]); }
+        }
+        s.rev = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+        save(LS.demo, s);
+        return { ok: true, list: s.list, rev: s.rev };
+      }
+    }
+  };
+}
+
+// ───────────────────────── local view = sheet + pending changes ─────────────────────────
+function applyOp(list, o) {
+  switch (o.op) {
+    case 'add': return list.some(i => i.id === o.item.id) ? list : [...list, { ...o.item }];
+    case 'update': return list.map(i => (i.id === o.id ? { ...i, ...o.fields } : i));
+    case 'check':
+    case 'remove': return list.filter(i => i.id !== o.id);
+    case 'restore': return !o.item || list.some(i => i.id === o.id) ? list : [...list, { ...o.item }];
+    default: return list;
+  }
+}
+const viewList = () => outbox.reduce(applyOp, serverList);
+
+// ───────────────────────── sync ─────────────────────────
+let flushTimer = null, sending = false;
+
+function queue(op) {
+  op.opId = uid();
+  outbox.push(op);
+  saveOutbox();
+  render();
+  scheduleFlush();
+  return op;
+}
+function scheduleFlush(ms = 700) {
+  clearTimeout(flushTimer);
+  flushTimer = setTimeout(flush, ms);
+}
+async function flush() {
+  flushTimer = null;
+  if (sending || !outbox.length) return updateSync();
+  sending = true;
+  const batch = outbox.slice();
+  batch.forEach(o => inflight.add(o.opId));
+  updateSync('pending');
+  try {
+    const r = await backend.call('ops', { ops: batch.map(({ item, opId, ...o }) => (o.op === 'restore' ? o : { ...o, ...(item && { item }) })) });
+    const sent = new Set(batch.map(o => o.opId));
+    outbox = outbox.filter(o => !sent.has(o.opId));
+    saveOutbox();
+    serverList = r.list; rev = r.rev; epoch++;
+    saveState();
+    updateSync('ok');
+  } catch (e) {
+    updateSync(e.server ? 'error' : 'offline');
+    if (!e.server) scheduleFlush(8000);
+  } finally {
+    batch.forEach(o => inflight.delete(o.opId));
+    sending = false;
+    render();
+    if (outbox.length && !flushTimer) scheduleFlush(300);
+  }
+}
+
+let polls = 0;
+async function poll(force = false) {
+  if (document.hidden) return;
+  if (outbox.length) return flush();
+  const startEpoch = epoch;
+  try {
+    const r = await backend.call('list', { rev: force ? null : rev });
+    if (epoch !== startEpoch || outbox.length) return; // a newer answer already arrived
+    if (!r.unchanged) { serverList = r.list; rev = r.rev; saveState(); render(); }
+    updateSync('ok');
+  } catch (e) {
+    updateSync(e.server ? 'error' : 'offline');
+  }
+}
+
+function updateSync(state) {
+  const el = $('sync');
+  if (state) el.dataset.state = state;
+  const s = el.dataset.state || 'ok';
+  const pending = outbox.length;
+  el.className = 'sync ' + (pending && s === 'ok' ? 'pending' : s === 'error' ? 'offline' : s);
+  $('syncText').textContent = DEMO ? 'הדגמה'
+    : s === 'offline' ? (pending ? `אין חיבור · ${pending} ממתינים` : 'אין חיבור')
+    : s === 'error' ? 'שגיאה'
+    : pending || s === 'pending' ? 'שומר…' : 'מסונכרן';
+}
+
+// ───────────────────────── render ─────────────────────────
+function render() {
+  const items = viewList();
+  const groups = new Map();
+  for (const it of items) {
+    const cat = catById.has(it.category) ? it.category : 'other';
+    if (!groups.has(cat)) groups.set(cat, []);
+    groups.get(cat).push(it);
+  }
+  const ordered = categories.filter(c => groups.has(c.id));
+  $('list').innerHTML = ordered.map(c => {
+    const its = groups.get(c.id).sort((a, b) => String(a.addedAt).localeCompare(String(b.addedAt)));
+    return `<section class="dept">
+      <div class="dept-head"><span>${esc(c.icon)}</span><span>${esc(c.name)}</span><span class="n">${its.length}</span></div>
+      <div class="dept-items">${its.map(itemHtml).join('')}</div>
+    </section>`;
+  }).join('');
+  $('empty').hidden = items.length > 0;
+  $('count').textContent = items.length === 0 ? '' : items.length === 1 ? 'פריט אחד' : `${items.length} פריטים`;
+  updateSync();
+}
+
+function itemHtml(it) {
+  const meta = [it.note && `<span class="note">${esc(it.note)}</span>`, it.addedBy && esc(it.addedBy)].filter(Boolean).join(' · ');
+  const ask = (it.category || 'other') === 'other' || !catById.has(it.category);
+  return `<div class="item" data-id="${esc(it.id)}">
+    <button class="check" type="button" data-act="check" aria-label="סמן כנקנה: ${esc(it.name)}"></button>
+    <button class="item-main" type="button" data-act="edit">
+      <span class="item-name">${esc(it.name)}${it.qty ? `<span class="qty">${esc(it.qty)}</span>` : ''}</span>
+      ${meta ? `<span class="item-meta">${meta}</span>` : ''}
+    </button>
+    ${ask ? `<button class="ask" type="button" data-act="pick">בחר מחלקה</button>` : ''}
+  </div>`;
+}
+
+$('list').addEventListener('click', e => {
+  const btn = e.target.closest('[data-act]');
+  if (!btn) return;
+  const row = btn.closest('.item');
+  const item = viewList().find(i => i.id === row.dataset.id);
+  if (!item) return;
+  if (btn.dataset.act === 'check') checkItem(item, row);
+  if (btn.dataset.act === 'edit') openEdit(item);
+  if (btn.dataset.act === 'pick') openCategoryPicker(item);
+});
+
+// ───────────────────────── actions ─────────────────────────
+function addItem(text, forced = null) {
+  const r = matcher.classify(text);
+  const name = (forced?.name || r.name).trim();
+  const qty = r.qty;
+  if (!name) return;
+  const existing = viewList().find(i => sameName(i.name, name));
+  if (existing) {
+    if (qty && qty !== existing.qty) queue({ op: 'update', id: existing.id, fields: { qty } });
+    flashItem(existing.id);
+    toast(qty ? `"${existing.name}" כבר ברשימה, עודכנה הכמות` : `"${existing.name}" כבר ברשימה`);
+    return;
+  }
+  const category = forced?.category || r.category || 'other';
+  const item = { id: uid(), name, qty, note: '', category, addedBy: user, addedAt: new Date().toISOString() };
+  queue({ op: 'add', item });
+  flashItem(item.id);
+}
+
+function checkItem(item, row) {
+  row?.classList.add('leaving');
+  setTimeout(() => {
+    const op = queue({ op: 'check', id: item.id, by: user });
+    bumpFrequent(item);
+    toast(`✓ "${item.name}" נקנה`, 'בטל', () => undo(op, { op: 'restore', id: item.id, item }));
+  }, row ? 200 : 0);
+}
+
+function removeItem(item) {
+  const op = queue({ op: 'remove', id: item.id });
+  toast(`"${item.name}" נמחק`, 'בטל', () => undo(op, { op: 'add', item }));
+}
+
+/** Undo: if the change was not sent yet just drop it, otherwise send the opposite change. */
+function undo(op, opposite) {
+  const i = outbox.findIndex(o => o.opId === op.opId);
+  if (i >= 0 && !inflight.has(op.opId)) { outbox.splice(i, 1); saveOutbox(); render(); updateSync(); }
+  else queue(opposite);
+}
+
+function setCategory(item, categoryId) {
+  queue({ op: 'update', id: item.id, fields: { category: categoryId } });
+  if (categoryId !== 'other') {
+    queue({ op: 'learn', term: item.name, category: categoryId, by: user });
+    learned = learned.filter(([t]) => !sameName(t, item.name)).concat([[item.name, categoryId]]);
+    matcher.learn(item.name, categoryId);
+    saveState();
+  }
+}
+
+function bumpFrequent(item) {
+  const f = frequent.find(([n]) => sameName(n, item.name));
+  if (f) f[1]++; else frequent.push([item.name, 1, item.category]);
+  frequent.sort((a, b) => b[1] - a[1]);
+  saveState();
+}
+
+function flashItem(id) {
+  requestAnimationFrame(() => {
+    const el = document.querySelector(`.item[data-id="${CSS.escape(id)}"]`);
+    if (!el) return;
+    el.classList.add('flash');
+    el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    setTimeout(() => el.classList.remove('flash'), 1300);
+  });
+}
+
+// ───────────────────────── composer + suggestions ─────────────────────────
+const input = $('addInput');
+$('addForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const text = input.value.trim();
+  if (!text) return;
+  addItem(text);
+  input.value = '';
+  showSuggestions();
+  input.focus();
+});
+input.addEventListener('input', showSuggestions);
+input.addEventListener('focus', showSuggestions);
+input.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== input) $('suggest').hidden = true; }, 150));
+
+function showSuggestions() {
+  const box = $('suggest');
+  const text = input.value.trim();
+  const inList = new Set(viewList().map(i => normalize(i.name)));
+  if (!text) {
+    const chips = frequent.filter(([n]) => !inList.has(normalize(n))).slice(0, 16);
+    if (!chips.length || document.activeElement !== input) { box.hidden = true; return; }
+    box.innerHTML = `<div class="suggest-title">קונים בדרך כלל</div><div class="chips">${
+      chips.map(([n, , c]) => `<button type="button" class="chip" data-name="${esc(n)}" data-cat="${esc(c)}">${esc(n)}</button>`).join('')}</div>`;
+    box.hidden = false;
+    return;
+  }
+  const list = matcher.suggest(text, 6).filter(s => !inList.has(normalize(s.term)));
+  if (!list.length) { box.hidden = true; return; }
+  box.innerHTML = list.map(s => `<button type="button" class="sug" data-name="${esc(s.term)}" data-cat="${esc(s.category || '')}">
+      <span class="ic">${esc(catById.get(s.category)?.icon || '')}</span><span>${esc(s.term)}</span></button>`).join('');
+  box.hidden = false;
+}
+
+// pointerdown + preventDefault keeps the keyboard open while tapping a suggestion
+$('suggest').addEventListener('pointerdown', e => {
+  const b = e.target.closest('[data-name]');
+  if (!b) return;
+  e.preventDefault();
+  const { qty } = parseQuantity(input.value);
+  addItem((qty ? qty + ' ' : '') + b.dataset.name, { name: b.dataset.name, category: b.dataset.cat || null });
+  input.value = '';
+  showSuggestions();
+});
+
+// ───────────────────────── bottom sheet ─────────────────────────
+function openSheet(html, onReady) {
+  $('sheetBody').innerHTML = html;
+  $('sheet').hidden = false;
+  $('sheetBackdrop').hidden = false;
+  onReady?.($('sheetBody'));
+}
+function closeSheet() {
+  $('sheet').hidden = true;
+  $('sheetBackdrop').hidden = true;
+}
+$('sheetBackdrop').addEventListener('click', closeSheet);
+
+const catChips = selected => `<div class="chips">${categories.map(c =>
+  `<button type="button" class="chip${c.id === selected ? ' on' : ''}" data-cat="${esc(c.id)}">${esc(c.icon)} ${esc(c.name)}</button>`).join('')}</div>`;
+
+function openCategoryPicker(item) {
+  openSheet(`<h2>לאיזו מחלקה שייך "${esc(item.name)}"?</h2>
+    <p class="muted" style="margin-top:-6px;font-size:14px">בפעם הבאה שמישהו יכתוב את זה, זה ייכנס לבד.</p>
+    ${catChips(item.category)}`, body => {
+    body.querySelector('.chips').addEventListener('click', e => {
+      const b = e.target.closest('[data-cat]');
+      if (!b) return;
+      setCategory(item, b.dataset.cat);
+      closeSheet();
+    });
+  });
+}
+
+function openEdit(item) {
+  let chosen = catById.has(item.category) ? item.category : 'other';
+  openSheet(`<h2>עריכה</h2>
+    <label for="eName">מוצר</label><input id="eName" type="text" value="${esc(item.name)}">
+    <div class="row">
+      <div><label for="eQty">כמות</label><input id="eQty" type="text" value="${esc(item.qty)}" placeholder="למשל: 2, חצי קילו"></div>
+      <div><label for="eNote">הערה</label><input id="eNote" type="text" value="${esc(item.note)}" placeholder="למשל: בלי לקטוז"></div>
+    </div>
+    <label>מחלקה</label>${catChips(chosen)}
+    <div class="actions">
+      <button type="button" class="btn primary" id="eSave">שמור</button>
+      <button type="button" class="btn ghost" id="eBought">✓ נקנה</button>
+      <button type="button" class="btn danger" id="eDel">מחק</button>
+    </div>`, body => {
+    body.querySelector('.chips').addEventListener('click', e => {
+      const b = e.target.closest('[data-cat]');
+      if (!b) return;
+      chosen = b.dataset.cat;
+      body.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c === b));
+    });
+    $('eSave').onclick = () => {
+      const fields = {};
+      const name = $('eName').value.trim() || item.name;
+      if (name !== item.name) fields.name = name;
+      if ($('eQty').value.trim() !== (item.qty || '')) fields.qty = $('eQty').value.trim();
+      if ($('eNote').value.trim() !== (item.note || '')) fields.note = $('eNote').value.trim();
+      let cat = chosen;
+      if (fields.name && chosen === item.category) cat = matcher.classify(name).category || chosen; // renamed → re-sort
+      if (Object.keys(fields).length) queue({ op: 'update', id: item.id, fields });
+      if (cat !== item.category) {
+        if (cat === chosen) setCategory({ ...item, name }, cat);
+        else queue({ op: 'update', id: item.id, fields: { category: cat } });
+      }
+      closeSheet();
+    };
+    $('eBought').onclick = () => { closeSheet(); checkItem(item); };
+    $('eDel').onclick = () => { closeSheet(); removeItem(item); };
+  });
+}
+
+function openSettings(first = false) {
+  const canShare = !DEMO && KEY;
+  openSheet(`<h2>${first ? 'ברוכים הבאים 👋' : 'הגדרות'}</h2>
+    <label for="sName">איך קוראים לך? (יופיע ליד מה שהוספת)</label>
+    <input id="sName" type="text" value="${esc(user)}" placeholder="השם שלך">
+    <div class="actions"><button type="button" class="btn primary" id="sSave">שמור</button></div>
+    ${first ? '' : `
+    ${canShare ? `<div class="actions"><button type="button" class="btn ghost" id="sShare">📤 שליחת האפליקציה לבן משפחה</button></div>` : ''}
+    <div class="actions"><button type="button" class="btn ghost" id="sReload">🔄 טען מחדש את מילון המוצרים</button></div>
+    <p class="muted" style="font-size:14px">במילון: ${catalog.catalog.length.toLocaleString('he')} מוצרים ·
+      נלמדו מהמשפחה: ${learned.length} ·
+      ${DEMO ? 'מצב הדגמה (לא מחובר לגיליון)' : 'מחובר לגיליון'}</p>`}`, () => {
+    $('sName').focus();
+    $('sSave').onclick = () => { user = $('sName').value.trim(); save(LS.user, user); closeSheet(); };
+    if ($('sShare')) $('sShare').onclick = shareApp;
+    if ($('sReload')) $('sReload').onclick = () => { localStorage.removeItem(LS.catalog); location.reload(); };
+  });
+}
+$('menuBtn').addEventListener('click', () => openSettings());
+$('sync').addEventListener('click', () => (outbox.length ? flush() : poll(true)));
+
+async function shareApp() {
+  const url = location.origin + location.pathname + '#k=' + encodeURIComponent(KEY);
+  const data = { title: 'רשימת קניות', text: 'רשימת הקניות המשותפת שלנו. פותחים בכרום ובוחרים "הוסף למסך הבית":', url };
+  try {
+    if (navigator.share) await navigator.share(data);
+    else { await navigator.clipboard.writeText(url); toast('הקישור הועתק'); }
+  } catch { /* user cancelled */ }
+}
+
+// ───────────────────────── toast ─────────────────────────
+let toastTimer;
+function toast(text, actionLabel, action, ms = 7000) {
+  $('toastText').textContent = text;
+  const b = $('toastAction');
+  b.hidden = !actionLabel;
+  b.textContent = actionLabel || '';
+  b.onclick = () => { $('toast').hidden = true; action?.(); };
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => ($('toast').hidden = true), actionLabel ? ms : 2500);
+}
+
+// ───────────────────────── start ─────────────────────────
+async function start() {
+  $('demo').hidden = !DEMO;
+  const st = load(LS.state, null);
+  if (st) {
+    setCategories(st.categories || []);
+    learned = st.learned || []; frequent = st.frequent || []; serverList = st.list || []; rev = st.rev;
+  } else setCategories([]);
+  rebuildMatcher();
+  render();
+
+  if (!DEMO && !KEY) {
+    $('list').innerHTML = `<div class="empty"><div class="empty-icon">🔗</div><p>פתחו את האפליקציה מהקישור ששלחו לכם</p></div>`;
+    $('empty').hidden = true;
+    return;
+  }
+  if (!user) openSettings(true);
+
+  try {
+    const r = await backend.call('init', { catalogVersion: catalog.version });
+    if (r.catalog) { catalog = { version: r.catalogVersion, catalog: r.catalog }; save(LS.catalog, catalog); }
+    setCategories(r.categories);
+    learned = r.learned || [];
+    frequent = r.frequent || [];
+    if (!outbox.length) { serverList = r.list; rev = r.rev; }
+    rebuildMatcher();
+    saveState();
+    updateSync('ok');
+  } catch (e) {
+    updateSync(e.server ? 'error' : 'offline');
+    if (e.message === 'unauthorized') toast('הקישור לא תקין. בקשו קישור חדש ממי ששיתף אתכם.', null, null, 8000);
+  }
+  render();
+  flush();
+  setInterval(() => poll(++polls % 6 === 0), 10000);
+  document.addEventListener('visibilitychange', () => !document.hidden && poll(true));
+  window.addEventListener('online', () => flush().then(() => poll(true)));
+}
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+start();
