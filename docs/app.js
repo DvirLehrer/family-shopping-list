@@ -468,6 +468,7 @@ async function start() {
   if (!DEMO && !KEY) {
     $('list').innerHTML = `<div class="empty"><div class="empty-icon">🔗</div><p>פתחו את האפליקציה מהקישור ששלחו לכם</p></div>`;
     $('empty').hidden = true;
+    $('count').textContent = '';
     return;
   }
 
@@ -491,6 +492,41 @@ async function start() {
   document.addEventListener('visibilitychange', () => !document.hidden && poll(true));
   window.addEventListener('online', () => flush().then(() => poll(true)));
 }
+
+// ───────────────────────── "install as app" ─────────────────────────
+// Chrome fires beforeinstallprompt when the page can be installed; we keep it and show our own button.
+const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+let installEvent = null;
+function showInstall(hint) {
+  if (installed() || localStorage.getItem('fsl.installDismissed')) return;
+  if (hint) { $('installHint').textContent = hint; $('installBtn').hidden = true; }
+  else $('installBtn').hidden = false;
+  $('install').hidden = false;
+}
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault();
+  installEvent = e;
+  showInstall();
+});
+$('installBtn').addEventListener('click', async () => {
+  if (!installEvent) return;
+  installEvent.prompt();
+  const { outcome } = await installEvent.userChoice;
+  installEvent = null;
+  if (outcome === 'accepted') $('install').hidden = true;
+});
+$('installClose').addEventListener('click', () => {
+  $('install').hidden = true;
+  localStorage.setItem('fsl.installDismissed', '1');
+});
+window.addEventListener('appinstalled', () => { $('install').hidden = true; });
+// No automatic prompt after a few seconds (e.g. opened inside WhatsApp, or another browser): explain how.
+setTimeout(() => {
+  if (installEvent || installed() || !/Android/i.test(navigator.userAgent)) return;
+  showInstall(/wv|WhatsApp|FBAN|FBAV|Instagram/i.test(navigator.userAgent)
+    ? 'פתחו את הקישור בכרום (⋮ ← "פתיחה ב-Chrome") ואז התקינו'
+    : 'בתפריט ⋮ של כרום בחרו "הוספה למסך הבית"');
+}, 4000);
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 start();

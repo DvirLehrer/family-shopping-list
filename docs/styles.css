@@ -149,3 +149,11 @@ h1 { margin: 0; font-size: 21px; font-weight: 700; }
   .sheet { max-width: 640px; margin-inline: auto; border-radius: 20px 20px 0 0; }
   .item-main:hover, .sug:hover { background: var(--brand-soft); }
 }
+
+/* install-as-app banner */
+.install { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 8px; background: var(--brand-soft); border-bottom: 1px solid var(--line); }
+.install > div { flex: 1; display: flex; flex-direction: column; font-size: 15px; }
+.install span { font-size: 13px; color: var(--muted); }
+#installBtn { border: 0; background: var(--brand); color: #fff; border-radius: 99px; padding: 9px 16px; font-size: 15px; font-weight: 700; }
+#installClose { border: 0; background: none; color: var(--muted); font-size: 16px; width: 32px; height: 32px; }
+@media (min-width: 700px) { .install { padding-inline: max(12px, calc((100% - 640px) / 2)); } }
