@@ -30,6 +30,7 @@ let learned = [];
 let frequent = [];              // [name, count, category]
 let catalog = load(LS.catalog, { version: null, catalog: [] });
 let matcher = createMatcher();
+let collapsed = new Set(load('fsl.collapsed', [])); // departments folded by the user (per device)
 let epoch = 0;                  // bumps whenever a send succeeds (stale poll answers are ignored)
 
 const $ = id => document.getElementById(id);
@@ -202,9 +203,12 @@ function render() {
   const ordered = categories.filter(c => groups.has(c.id));
   $('list').innerHTML = ordered.map(c => {
     const its = groups.get(c.id).sort((a, b) => String(a.addedAt).localeCompare(String(b.addedAt)));
-    return `<section class="dept">
-      <div class="dept-head"><span>${esc(c.icon)}</span><span>${esc(c.name)}</span><span class="n">${its.length}</span></div>
-      <div class="dept-items">${its.map(itemHtml).join('')}</div>
+    const folded = collapsed.has(c.id);
+    return `<section class="dept${folded ? ' folded' : ''}">
+      <button type="button" class="dept-head" data-toggle="${esc(c.id)}" aria-expanded="${!folded}">
+        <span>${esc(c.icon)}</span><span>${esc(c.name)}</span><span class="n">${its.length}</span><span class="chev">▾</span>
+      </button>
+      ${folded ? '' : `<div class="dept-items">${its.map(itemHtml).join('')}</div>`}
     </section>`;
   }).join('');
   $('empty').hidden = items.length > 0;
@@ -226,6 +230,13 @@ function itemHtml(it) {
 }
 
 $('list').addEventListener('click', e => {
+  const head = e.target.closest('[data-toggle]');
+  if (head) {
+    const id = head.dataset.toggle;
+    collapsed.has(id) ? collapsed.delete(id) : collapsed.add(id);
+    save('fsl.collapsed', [...collapsed]);
+    return render();
+  }
   const btn = e.target.closest('[data-act]');
   if (!btn) return;
   const row = btn.closest('.item');
@@ -251,6 +262,7 @@ function addItem(text, forced = null) {
   }
   const category = forced?.category || r.category || 'other';
   const item = { id: uid(), name, qty, note: '', category, addedBy: '', addedAt: new Date().toISOString() };
+  if (collapsed.delete(category)) save('fsl.collapsed', [...collapsed]); // show where it went
   queue({ op: 'add', item });
   flashItem(item.id);
 }
@@ -421,11 +433,13 @@ function openSettings() {
   const canShare = !DEMO && KEY;
   openSheet(`<h2>הגדרות</h2>
     ${canShare ? `<div class="actions"><button type="button" class="btn ghost" id="sShare">📤 שליחת האפליקציה לבן משפחה</button></div>` : ''}
+    <div class="actions"><button type="button" class="btn ghost" id="sPrint">🖨️ הדפסת הרשימה</button></div>
     <div class="actions"><button type="button" class="btn ghost" id="sReload">🔄 טען מחדש את מילון המוצרים</button></div>
     <p class="muted" style="font-size:14px">במילון: ${catalog.catalog.length.toLocaleString('he')} מוצרים ·
       נלמדו מהמשפחה: ${learned.length} ·
       ${DEMO ? 'מצב הדגמה (לא מחובר לגיליון)' : 'מחובר לגיליון'}</p>`, () => {
     if ($('sShare')) $('sShare').onclick = shareApp;
+    $('sPrint').onclick = () => { closeSheet(); window.print(); };
     if ($('sReload')) $('sReload').onclick = () => { localStorage.removeItem(LS.catalog); location.reload(); };
   });
 }
@@ -440,6 +454,18 @@ async function shareApp() {
     else { await navigator.clipboard.writeText(url); toast('הקישור הועתק'); }
   } catch { /* user cancelled */ }
 }
+
+// ───────────────────────── print (plain, also on Ctrl/Cmd+P) ─────────────────────────
+window.addEventListener('beforeprint', () => {
+  const items = viewList();
+  const date = new Date().toLocaleDateString('he-IL');
+  $('print').innerHTML = `<h1>רשימת קניות · ${esc(date)}</h1>` + categories.map(c => {
+    const its = items.filter(i => (catById.has(i.category) ? i.category : 'other') === c.id);
+    if (!its.length) return '';
+    return `<h2>${esc(c.name)}</h2><ul>${its.map(i =>
+      `<li>☐ ${esc(i.name)}${i.qty ? ` – ${esc(i.qty)}` : ''}${i.note ? ` (${esc(i.note)})` : ''}</li>`).join('')}</ul>`;
+  }).join('') + (items.length ? '' : '<p>הרשימה ריקה</p>');
+});
 
 // ───────────────────────── toast ─────────────────────────
 let toastTimer;

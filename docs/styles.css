@@ -62,7 +62,10 @@ h1 { margin: 0; font-size: 21px; font-weight: 700; }
 .list { flex: 1; padding: 8px 12px 140px; }
 .list:empty { flex: 0; padding: 0; }
 .dept { margin-top: 14px; }
-.dept-head { display: flex; align-items: center; gap: 8px; padding: 4px 6px 6px; font-size: 15px; font-weight: 700; color: var(--muted); }
+.dept-head { display: flex; width: 100%; align-items: center; gap: 8px; padding: 4px 6px 6px; border: 0; background: none; text-align: right; font-size: 15px; font-weight: 700; color: var(--muted); }
+.dept-head .chev { margin-inline-start: auto; font-size: 14px; transition: transform .15s; }
+.dept.folded .dept-head .chev { transform: rotate(90deg); }
+.dept.folded .dept-head { background: var(--card); border-radius: var(--radius); padding: 12px; box-shadow: var(--shadow); }
 .dept-head .n { font-weight: 400; font-size: 13px; }
 .dept-items { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
 .item { display: flex; align-items: center; gap: 4px; min-height: 56px; border-top: 1px solid var(--line); transition: opacity .25s, transform .25s; }
@@ -157,3 +160,15 @@ h1 { margin: 0; font-size: 21px; font-weight: 700; }
 #installBtn { border: 0; background: var(--brand); color: #fff; border-radius: 99px; padding: 9px 16px; font-size: 15px; font-weight: 700; }
 #installClose { border: 0; background: none; color: var(--muted); font-size: 16px; width: 32px; height: 32px; }
 @media (min-width: 700px) { .install { padding-inline: max(12px, calc((100% - 640px) / 2)); } }
+
+/* printing: only the plain list, black on white */
+.print-only { display: none; }
+@media print {
+  body > *:not(#print) { display: none !important; }
+  body { background: #fff; color: #000; display: block; min-height: 0; font-family: Arial, sans-serif; font-size: 12pt; }
+  .print-only { display: block; }
+  #print h1 { font-size: 16pt; margin: 0 0 8pt; }
+  #print h2 { font-size: 13pt; margin: 12pt 0 4pt; break-after: avoid; }
+  #print ul { list-style: none; margin: 0; padding: 0; }
+  #print li { margin: 3pt 0; break-inside: avoid; }
+}
