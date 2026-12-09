@@ -16,12 +16,12 @@ console.log('— exact / spelling / plural');
 for (const [q, want] of [
   ['עגבניה', 'produce'], ['עגבנייה', 'produce'], ['עַגְבָנִיָּה', 'produce'], ['עגבניות', 'produce'],
   ['מלפפונים', 'produce'], ['מלפפון', 'produce'], ['ביצים', 'dairy'], ['ביצה', 'dairy'],
-  ['יוגורט', 'dairy'], ['יגורט', 'dairy'], ['קוטג', 'cheese'], ["קוטג'", 'cheese'], ['קוטג׳ 5%', 'cheese'],
+  ['יוגורט', 'dairy'], ['יגורט', 'dairy'], ['קוטג', 'dairy'], ["קוטג'", 'dairy'], ['קוטג׳ 5%', 'dairy'],
   ['חלב', 'dairy'], ['חלב 3%', 'dairy'], ['חלב סויה', 'dairy'], ['מיץ תפוזים', 'drinks'],
   ['רסק עגבניות', 'canned'], ['תפוחי אדמה', 'produce'], ['שקיות זבל', 'disposable'],
   ['נייר טואלט', 'cleaning'], ['שמפו', 'hygiene'], ['אקמול', 'health'], ['במבה', 'snacks'],
   ['פיתות', 'bakery'], ['לחמניות', 'bakery'], ['חזה עוף', 'meat'], ['סלמון', 'fish'],
-  ['גבינה צהובה 28% פרוסה', 'cheese'], ['חלב בקרטון גדול', 'dairy'], ['תנובה קוטג', 'cheese'],
+  ['גבינה צהובה 28% פרוסה', 'dairy'], ['חלב בקרטון גדול', 'dairy'], ['תנובה קוטג', 'dairy'],
   ['העגבניות', 'produce'], ['טונה', 'canned'], ['שמרים', 'baking'], ['שימורים', 'canned'],
 ]) eq(q, cat(q), want);
 
