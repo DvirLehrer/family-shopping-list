@@ -433,12 +433,14 @@ function openSettings() {
   const canShare = !DEMO && KEY;
   openSheet(`<h2>הגדרות</h2>
     ${canShare ? `<div class="actions"><button type="button" class="btn ghost" id="sShare">📤 שליחת האפליקציה לבן משפחה</button></div>` : ''}
+    ${installed() ? '' : `<div class="actions"><button type="button" class="btn ghost" id="sInstall">📲 התקנה כאפליקציה</button></div>`}
     <div class="actions"><button type="button" class="btn ghost" id="sPrint">🖨️ הדפסת הרשימה</button></div>
     <div class="actions"><button type="button" class="btn ghost" id="sReload">🔄 טען מחדש את מילון המוצרים</button></div>
     <p class="muted" style="font-size:14px">במילון: ${catalog.catalog.length.toLocaleString('he')} מוצרים ·
       נלמדו מהמשפחה: ${learned.length} ·
       ${DEMO ? 'מצב הדגמה (לא מחובר לגיליון)' : 'מחובר לגיליון'}</p>`, () => {
     if ($('sShare')) $('sShare').onclick = shareApp;
+    if ($('sInstall')) $('sInstall').onclick = () => { closeSheet(); install(); };
     $('sPrint').onclick = () => { closeSheet(); window.print(); };
     if ($('sReload')) $('sReload').onclick = () => { localStorage.removeItem(LS.catalog); location.reload(); };
   });
@@ -520,39 +522,57 @@ async function start() {
 }
 
 // ───────────────────────── "install as app" ─────────────────────────
-// Chrome fires beforeinstallprompt when the page can be installed; we keep it and show our own button.
+// Chrome/Edge fire beforeinstallprompt when the page can be installed: then one tap installs.
+// Otherwise (other browsers, in-app browsers, Chrome decided not to offer yet) we show how to do it by hand.
 const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 let installEvent = null;
-function showInstall(hint) {
-  if (installed() || localStorage.getItem('fsl.installDismissed')) return;
-  if (hint) { $('installHint').textContent = hint; $('installBtn').hidden = true; }
-  else $('installBtn').hidden = false;
+
+function installHelp() {
+  const ua = navigator.userAgent;
+  const android = /Android/i.test(ua);
+  if (/wv\)|WhatsApp|FBAN|FBAV|Instagram|Line\//i.test(ua))
+    return 'הקישור נפתח בתוך אפליקציה אחרת. לחצו על ⋮ ובחרו "פתיחה ב-Chrome", ושם התקינו.';
+  if (/SamsungBrowser/i.test(ua)) return 'בתפריט ☰ למטה ← "הוספת דף אל" ← "מסך הבית".';
+  if (/Firefox/i.test(ua)) return android ? 'בתפריט ⋮ ← "התקנה" (או "הוספה למסך הבית").' : 'פיירפוקס במחשב לא תומך בהתקנה. פתחו את הקישור בכרום.';
+  if (/Edg\//i.test(ua)) return 'בתפריט ⋯ ← "אפליקציות" ← "התקנת אתר זה כאפליקציה".';
+  if (android) return 'בתפריט ⋮ של כרום (למעלה) ← "הוספה למסך הבית" ← "התקנה".';
+  if (/Chrome\//i.test(ua)) return 'בשורת הכתובת למעלה, לחצו על סמל ההתקנה (מסך עם חץ), או בתפריט ⋮ ← "העברה, שמירה ושיתוף" ← "התקנת הדף כאפליקציה".';
+  if (/Safari/i.test(ua)) return /Mac/i.test(ua) ? 'בתפריט "קובץ" (File) ← "הוספה ל-Dock".' : 'בכפתור השיתוף ← "הוספה למסך הבית".';
+  return 'פתחו את הקישור בכרום ובחרו בתפריט "התקנת אפליקציה".';
+}
+
+async function install() {
+  if (installEvent) {
+    installEvent.prompt();
+    const { outcome } = await installEvent.userChoice;
+    installEvent = null;
+    if (outcome === 'accepted') { $('install').hidden = true; return; }
+  }
+  openSheet(`<h2>📲 התקנה כאפליקציה</h2><p>${esc(installHelp())}</p>
+    <p class="muted" style="font-size:14px">אחרי ההתקנה יופיע אייקון "קניות", והאפליקציה תיפתח ממנו במסך מלא.</p>
+    <div class="actions"><button type="button" class="btn primary" id="iOk">הבנתי</button></div>`,
+    () => { $('iOk').onclick = closeSheet; });
+}
+
+function showInstallBanner() {
+  if (installed()) return;
+  const until = +localStorage.getItem('fsl.installDismissed') || 0;
+  if (Date.now() < until) return;
+  $('installHint').textContent = installEvent ? 'אייקון במסך הבית, נפתח במסך מלא' : 'לחצו כדי לראות איך';
   $('install').hidden = false;
 }
 window.addEventListener('beforeinstallprompt', e => {
   e.preventDefault();
   installEvent = e;
-  showInstall();
+  showInstallBanner();
 });
-$('installBtn').addEventListener('click', async () => {
-  if (!installEvent) return;
-  installEvent.prompt();
-  const { outcome } = await installEvent.userChoice;
-  installEvent = null;
-  if (outcome === 'accepted') $('install').hidden = true;
-});
+$('installBtn').addEventListener('click', install);
 $('installClose').addEventListener('click', () => {
   $('install').hidden = true;
-  localStorage.setItem('fsl.installDismissed', '1');
+  localStorage.setItem('fsl.installDismissed', String(Date.now() + 7 * 864e5)); // back in a week; always in the ⋮ menu
 });
 window.addEventListener('appinstalled', () => { $('install').hidden = true; });
-// No automatic prompt after a few seconds (e.g. opened inside WhatsApp, or another browser): explain how.
-setTimeout(() => {
-  if (installEvent || installed() || !/Android/i.test(navigator.userAgent)) return;
-  showInstall(/wv|WhatsApp|FBAN|FBAV|Instagram/i.test(navigator.userAgent)
-    ? 'פתחו את הקישור בכרום (⋮ ← "פתיחה ב-Chrome") ואז התקינו'
-    : 'בתפריט ⋮ של כרום בחרו "הוספה למסך הבית"');
-}, 4000);
+setTimeout(showInstallBanner, 2500);
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 start();
