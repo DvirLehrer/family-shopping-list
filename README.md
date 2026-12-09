@@ -83,7 +83,7 @@
 
 | גיליון | עמודות |
 |---|---|
-| `List` | id, name, qty, note, category, addedBy, addedAt |
+| `List` | id, name, qty, note, category, addedBy (לא בשימוש), addedAt |
 | `History` | כמו List, ובנוסף boughtBy, boughtAt (נשמרות כ-5,000 השורות האחרונות) |
 | `Categories` | id, name, order, icon |
 | `Catalog` | term, category |

@@ -2,7 +2,7 @@ import { createMatcher, normalize, parseQuantity } from './matcher.js';
 
 // ───────────────────────── config & storage ─────────────────────────
 const LS = {
-  key: 'fsl.key', api: 'fsl.api', user: 'fsl.user', catalog: 'fsl.catalog',
+  key: 'fsl.key', api: 'fsl.api', catalog: 'fsl.catalog',
   state: 'fsl.state', outbox: 'fsl.outbox', demo: 'fsl.demo'
 };
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
@@ -30,7 +30,6 @@ let learned = [];
 let frequent = [];              // [name, count, category]
 let catalog = load(LS.catalog, { version: null, catalog: [] });
 let matcher = createMatcher();
-let user = load(LS.user, '');
 let epoch = 0;                  // bumps whenever a send succeeds (stale poll answers are ignored)
 
 const $ = id => document.getElementById(id);
@@ -214,7 +213,7 @@ function render() {
 }
 
 function itemHtml(it) {
-  const meta = [it.note && `<span class="note">${esc(it.note)}</span>`, it.addedBy && esc(it.addedBy)].filter(Boolean).join(' · ');
+  const meta = it.note ? `<span class="note">${esc(it.note)}</span>` : '';
   const ask = (it.category || 'other') === 'other' || !catById.has(it.category);
   return `<div class="item" data-id="${esc(it.id)}">
     <button class="check" type="button" data-act="check" aria-label="סמן כנקנה: ${esc(it.name)}"></button>
@@ -251,7 +250,7 @@ function addItem(text, forced = null) {
     return;
   }
   const category = forced?.category || r.category || 'other';
-  const item = { id: uid(), name, qty, note: '', category, addedBy: user, addedAt: new Date().toISOString() };
+  const item = { id: uid(), name, qty, note: '', category, addedBy: '', addedAt: new Date().toISOString() };
   queue({ op: 'add', item });
   flashItem(item.id);
 }
@@ -259,7 +258,7 @@ function addItem(text, forced = null) {
 function checkItem(item, row) {
   row?.classList.add('leaving');
   setTimeout(() => {
-    const op = queue({ op: 'check', id: item.id, by: user });
+    const op = queue({ op: 'check', id: item.id, by: '' });
     bumpFrequent(item);
     toast(`✓ "${item.name}" נקנה`, 'בטל', () => undo(op, { op: 'restore', id: item.id, item }));
   }, row ? 200 : 0);
@@ -280,7 +279,7 @@ function undo(op, opposite) {
 function setCategory(item, categoryId) {
   queue({ op: 'update', id: item.id, fields: { category: categoryId } });
   if (categoryId !== 'other') {
-    queue({ op: 'learn', term: item.name, category: categoryId, by: user });
+    queue({ op: 'learn', term: item.name, category: categoryId, by: '' });
     learned = learned.filter(([t]) => !sameName(t, item.name)).concat([[item.name, categoryId]]);
     matcher.learn(item.name, categoryId);
     saveState();
@@ -418,20 +417,14 @@ function openEdit(item) {
   });
 }
 
-function openSettings(first = false) {
+function openSettings() {
   const canShare = !DEMO && KEY;
-  openSheet(`<h2>${first ? 'ברוכים הבאים 👋' : 'הגדרות'}</h2>
-    <label for="sName">איך קוראים לך? (יופיע ליד מה שהוספת)</label>
-    <input id="sName" type="text" value="${esc(user)}" placeholder="השם שלך">
-    <div class="actions"><button type="button" class="btn primary" id="sSave">שמור</button></div>
-    ${first ? '' : `
+  openSheet(`<h2>הגדרות</h2>
     ${canShare ? `<div class="actions"><button type="button" class="btn ghost" id="sShare">📤 שליחת האפליקציה לבן משפחה</button></div>` : ''}
     <div class="actions"><button type="button" class="btn ghost" id="sReload">🔄 טען מחדש את מילון המוצרים</button></div>
     <p class="muted" style="font-size:14px">במילון: ${catalog.catalog.length.toLocaleString('he')} מוצרים ·
       נלמדו מהמשפחה: ${learned.length} ·
-      ${DEMO ? 'מצב הדגמה (לא מחובר לגיליון)' : 'מחובר לגיליון'}</p>`}`, () => {
-    $('sName').focus();
-    $('sSave').onclick = () => { user = $('sName').value.trim(); save(LS.user, user); closeSheet(); };
+      ${DEMO ? 'מצב הדגמה (לא מחובר לגיליון)' : 'מחובר לגיליון'}</p>`, () => {
     if ($('sShare')) $('sShare').onclick = shareApp;
     if ($('sReload')) $('sReload').onclick = () => { localStorage.removeItem(LS.catalog); location.reload(); };
   });
@@ -477,7 +470,6 @@ async function start() {
     $('empty').hidden = true;
     return;
   }
-  if (!user) openSettings(true);
 
   try {
     const r = await backend.call('init', { catalogVersion: catalog.version });
