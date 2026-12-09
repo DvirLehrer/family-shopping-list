@@ -1,5 +1,7 @@
 import { createMatcher, normalize, parseQuantity } from './matcher.js';
 
+const APP_VERSION = 8;
+
 // ───────────────────────── config & storage ─────────────────────────
 const LS = {
   key: 'fsl.key', api: 'fsl.api', catalog: 'fsl.catalog',
@@ -438,7 +440,7 @@ function openSettings() {
     <div class="actions"><button type="button" class="btn ghost" id="sReload">🔄 טען מחדש את מילון המוצרים</button></div>
     <p class="muted" style="font-size:14px">במילון: ${catalog.catalog.length.toLocaleString('he')} מוצרים ·
       נלמדו מהמשפחה: ${learned.length} ·
-      ${DEMO ? 'מצב הדגמה (לא מחובר לגיליון)' : 'מחובר לגיליון'}</p>`, () => {
+      ${DEMO ? 'מצב הדגמה (לא מחובר לגיליון)' : 'מחובר לגיליון'} · גרסה ${APP_VERSION}</p>`, () => {
     if ($('sShare')) $('sShare').onclick = shareApp;
     if ($('sInstall')) $('sInstall').onclick = () => { closeSheet(); install(); };
     $('sPrint').onclick = () => { closeSheet(); window.print(); };
