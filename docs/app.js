@@ -1,6 +1,6 @@
 import { createMatcher, normalize, parseQuantity } from './matcher.js';
 
-const APP_VERSION = 11;
+const APP_VERSION = 12;
 
 // ───────────────────────── config & storage ─────────────────────────
 const LS = {
@@ -41,6 +41,15 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const sameName = (a, b) => normalize(a) === normalize(b);
 
+// Department ids from the old 24-department layout (before Dec 2026), still sent by phones that were not reopened.
+const LEGACY = {
+  cheese: 'dairy', diary: 'dairy', deli: 'salads', fish: 'meat', dry: 'cooking', canned: 'cooking',
+  baking: 'cooking', oils: 'cooking', coffee: 'breakfast', alcohol: 'drinks', disposable: 'cleaning',
+  hygiene: 'pharm', health: 'pharm', baby: 'pharm', pets: 'other'
+};
+/** The department an id belongs to now ('other' if unknown). */
+const catOf = id => catById.has(id) ? id : catById.has(LEGACY[id]) ? LEGACY[id] : 'other';
+
 function setCategories(rows) {
   categories = rows.map(r => Array.isArray(r) ? { id: r[0], name: r[1], order: +r[2] || 0, icon: r[3] || '' } : r)
     .sort((a, b) => a.order - b.order)
@@ -51,8 +60,8 @@ function setCategories(rows) {
 
 function rebuildMatcher() {
   matcher = createMatcher({
-    catalog: catalog.catalog,
-    learned,
+    catalog: catalog.catalog.map(([t, c]) => [t, catOf(c)]),
+    learned: learned.map(([t, c]) => [t, catOf(c)]),
     history: frequent.map(([name, count]) => [name, count])
   });
 }
@@ -200,7 +209,7 @@ function render() {
   const items = viewList();
   const groups = new Map();
   for (const it of items) {
-    const cat = catById.has(it.category) ? it.category : 'other';
+    const cat = catOf(it.category);
     if (!groups.has(cat)) groups.set(cat, []);
     groups.get(cat).push(it);
   }
@@ -231,7 +240,7 @@ function render() {
 
 function itemHtml(it) {
   const meta = it.note ? `<span class="note">${esc(it.note)}</span>` : '';
-  const ask = (it.category || 'other') === 'other' || !catById.has(it.category);
+  const ask = catOf(it.category) === 'other';
   return `<div class="item" data-id="${esc(it.id)}">
     <button class="check" type="button" data-act="check" aria-label="סמן כנקנה: ${esc(it.name)}"></button>
     <button class="item-main" type="button" data-act="edit">
@@ -277,15 +286,15 @@ function addItem(text, forced = null, extra = {}) {
     if (qty && qty !== existing.qty) fields.qty = qty;
     if (note && note !== existing.note) fields.note = note;
     if (Object.keys(fields).length) queue({ op: 'update', id: existing.id, fields });
-    expanded.add(catById.has(existing.category) ? existing.category : 'other');
+    expanded.add(catOf(existing.category));
     render();
     flashItem(existing.id);
     toast(qty ? `"${existing.name}" כבר ברשימה, עודכנה הכמות` : `"${existing.name}" כבר ברשימה`);
     return;
   }
-  const category = forced?.category || r.category || 'other';
+  const category = catOf(forced?.category || r.category);
   const item = { id: uid(), name, qty, note, category, addedBy: '', addedAt: new Date().toISOString() };
-  expanded.add(catById.has(category) ? category : 'other'); // open the department it went into
+  expanded.add(category); // open the department it went into
   queue({ op: 'add', item });
   flashItem(item.id);
   const c = catById.get(category);
@@ -385,7 +394,7 @@ function showSuggestions() {
   const list = matcher.suggest(text, 6).filter(s => !inList.has(normalize(s.term)));
   if (!list.length) { box.hidden = true; return; }
   box.innerHTML = list.map(s => `<button type="button" class="sug" data-name="${esc(s.term)}" data-cat="${esc(s.category || '')}">
-      <span class="ic">${esc(catById.get(s.category)?.icon || '')}</span><span>${esc(s.term)}</span></button>`).join('');
+      <span class="ic">${esc(catById.get(catOf(s.category))?.icon || '')}</span><span>${esc(s.term)}</span></button>`).join('');
   box.hidden = false;
 }
 
@@ -433,7 +442,7 @@ function openCategoryPicker(item) {
 }
 
 function openEdit(item) {
-  let chosen = catById.has(item.category) ? item.category : 'other';
+  let chosen = catOf(item.category);
   openSheet(`<h2>עריכה</h2>
     <label for="eName">מוצר</label><input id="eName" type="text" value="${esc(item.name)}">
     <div class="row">
@@ -459,9 +468,9 @@ function openEdit(item) {
       if ($('eQty').value.trim() !== (item.qty || '')) fields.qty = $('eQty').value.trim();
       if ($('eNote').value.trim() !== (item.note || '')) fields.note = $('eNote').value.trim();
       let cat = chosen;
-      if (fields.name && chosen === item.category) cat = matcher.classify(name).category || chosen; // renamed → re-sort
+      if (fields.name && chosen === catOf(item.category)) cat = matcher.classify(name).category || chosen; // renamed → re-sort
       if (Object.keys(fields).length) queue({ op: 'update', id: item.id, fields });
-      if (cat !== item.category) {
+      if (cat !== item.category) { // also fixes an old id
         if (cat === chosen) setCategory({ ...item, name }, cat);
         else queue({ op: 'update', id: item.id, fields: { category: cat } });
       }
@@ -532,7 +541,7 @@ window.addEventListener('beforeprint', () => {
   const items = viewList();
   const date = new Date().toLocaleDateString('he-IL');
   $('print').innerHTML = `<h1>רשימת קניות · ${esc(date)}</h1>` + categories.map(c => {
-    const its = items.filter(i => (catById.has(i.category) ? i.category : 'other') === c.id);
+    const its = items.filter(i => catOf(i.category) === c.id);
     if (!its.length) return '';
     return `<h2>${esc(c.name)}</h2><ul>${its.map(i =>
       `<li>☐ ${esc(i.name)}${i.qty ? ` – ${esc(i.qty)}` : ''}${i.note ? ` (${esc(i.note)})` : ''}</li>`).join('')}</ul>`;
@@ -570,13 +579,28 @@ async function start() {
     return;
   }
 
+  await refreshAll();
+  flush();
+  setInterval(() => (++polls % 30 === 0 ? refreshAll() : poll(polls % 6 === 0)), 10000);
+  document.addEventListener('visibilitychange', () => !document.hidden && refreshAll());
+  window.addEventListener('online', () => flush().then(() => poll(true)));
+}
+
+/** Departments, dictionary and what the family taught: on open, when the app comes back to the screen, and every 5 minutes. */
+let lastRefresh = 0;
+async function refreshAll() {
+  if (DEMO && lastRefresh) return poll(true);
+  if (document.hidden && lastRefresh) return;
+  if (Date.now() - lastRefresh < 15000) return poll(true);
+  const startEpoch = epoch;
   try {
     const r = await backend.call('init', { catalogVersion: catalog.version });
+    lastRefresh = Date.now();
     if (r.catalog) { catalog = { version: r.catalogVersion, catalog: r.catalog }; save(LS.catalog, catalog); }
     setCategories(r.categories);
     learned = r.learned || [];
     frequent = r.frequent || [];
-    if (!outbox.length) { serverList = r.list; rev = r.rev; }
+    if (!outbox.length && epoch === startEpoch) { serverList = r.list; rev = r.rev; }
     rebuildMatcher();
     saveState();
     updateSync('ok');
@@ -585,10 +609,6 @@ async function start() {
     if (e.message === 'unauthorized') toast('הקישור לא תקין. בקשו קישור חדש ממי ששיתף אתכם.', null, null, 8000);
   }
   render();
-  flush();
-  setInterval(() => poll(++polls % 6 === 0), 10000);
-  document.addEventListener('visibilitychange', () => !document.hidden && poll(true));
-  window.addEventListener('online', () => flush().then(() => poll(true)));
 }
 
 // ───────────────────────── "install as app" ─────────────────────────

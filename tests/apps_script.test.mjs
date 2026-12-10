@@ -94,5 +94,10 @@ ok('deli meat → meat, salad → salads', cat('x1') === 'meat' && cat('x2') ===
 ok('fish → meat, unchanged stays, unknown canned → cooking, diary → dairy', cat('x3') === 'meat' && cat('x4') === 'meat' && cat('x5') === 'cooking' && cat('x6') === 'dairy');
 ok('learned re-filed', Lr.rows[1][1] === 'cooking' && Lr.rows[2][1] === 'meat');
 ok('catalog rewritten', sheets.get('Catalog').rows.filter(r => r[0]).length === ctx.CATALOG_SEED.length + 1);
+// ── an old phone still sends old department ids ──
+ctx.applyOps_([{ op: 'add', item: { id: 'o1', name: 'שמן קנולה', category: 'oils' } }, { op: 'update', id: 'x4', fields: { category: 'fish' } },
+  { op: 'learn', term: 'שמן זית', category: 'oils' }]);
+ok('old ids stored as new', L.rows.find(r => r[0] === 'o1')[4] === 'cooking' && L.rows.find(r => r[0] === 'x4')[4] === 'meat'
+  && Lr.rows.find(r => r[0] === 'שמן זית')[1] === 'cooking');
 console.log(fail ? `\n${fail} FAILED` : '\nall passed');
 process.exit(fail ? 1 : 0);

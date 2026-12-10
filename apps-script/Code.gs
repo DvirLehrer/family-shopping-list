@@ -70,6 +70,12 @@ var OLD_DEPARTMENTS = {
   baking: 'cooking', oils: 'cooking', coffee: 'breakfast', alcohol: 'drinks', disposable: 'cleaning',
   hygiene: 'pharm', health: 'pharm', baby: 'pharm', pets: 'other'
 };
+/** An old department id (sent by a phone that still runs the old layout) → the current one. */
+function canon_(id) {
+  id = String(id || '').trim();
+  return OLD_DEPARTMENTS[id] || id;
+}
+
 function updateDepartments() {
   var ss = SpreadsheetApp.getActive();
   var valid = {};
@@ -172,7 +178,7 @@ function init_(req) {
     .map(function (r) { return [String(r[0]), String(r[1]), Number(r[2]) || 0, String(r[3] || '')]; })
     .sort(function (a, b) { return a[2] - b[2]; });
   var learned = rows_(ss.getSheetByName(SHEET.learned)).filter(function (r) { return r[0] && r[1]; })
-    .map(function (r) { return [String(r[0]), String(r[1])]; });
+    .map(function (r) { return [String(r[0]), canon_(String(r[1]))]; });
   var out = {
     ok: true,
     categories: categories,
@@ -206,11 +212,13 @@ function applyOps_(ops) {
       switch (op.op) {
         case 'add':
           if (findRow_(list, op.item.id)) break;
+          op.item.category = canon_(op.item.category);
           list.appendRow(toRow_(COLS.List, op.item));
           break;
         case 'update':
           row = findRow_(list, op.id);
           if (!row) break;
+          if (op.fields.category !== undefined) op.fields.category = canon_(op.fields.category);
           ['name', 'qty', 'note', 'category'].forEach(function (f) {
             if (op.fields[f] !== undefined) list.getRange(row, COLS.List.indexOf(f) + 1).setValue(clean_(op.fields[f]));
           });
@@ -235,7 +243,7 @@ function applyOps_(ops) {
           history.deleteRow(row);
           break;
         case 'learn':
-          upsertLearned_(ss.getSheetByName(SHEET.learned), op.term, op.category, op.by, now);
+          upsertLearned_(ss.getSheetByName(SHEET.learned), op.term, canon_(op.category), op.by, now);
           break;
       }
     });
